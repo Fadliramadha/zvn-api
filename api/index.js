@@ -10,29 +10,33 @@ const PAY_TO = "0x3f573a438ee8b4fc52e9c65a4e2ddaa4dd75dc57";
 const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const NETWORK = "eip155:8453";
 const AMOUNT = "5000"; // 0.005 USDC
-const RESOURCE_URL = "https://zvn-hv5tiivdw-fadliramadha.vercel.app/paid";
+// resource.url is derived per-request from the Host header so the 402
+// challenge always names the origin that served it (listing discovery
+// verifies the entered URL against the challenge's resource URL).
 
-const offer = {
-  x402Version: 2,
-  error: "Payment required",
-  resource: {
-    url: RESOURCE_URL,
-    description: "Zvn paid API — a tiny paid endpoint.",
-    mimeType: "application/json",
-    serviceName: "Zvn API",
-  },
-  accepts: [
-    {
-      scheme: "exact",
-      network: NETWORK,
-      amount: AMOUNT,
-      asset: USDC_BASE,
-      payTo: PAY_TO,
-      maxTimeoutSeconds: 120,
-      extra: { name: "USD Coin", version: "2" },
+function buildOffer(host) {
+  return {
+    x402Version: 2,
+    error: "Payment required",
+    resource: {
+      url: `https://${host}/paid`,
+      description: "Zvn paid API — a tiny paid endpoint.",
+      mimeType: "application/json",
+      serviceName: "Zvn API",
     },
-  ],
-};
+    accepts: [
+      {
+        scheme: "exact",
+        network: NETWORK,
+        amount: AMOUNT,
+        asset: USDC_BASE,
+        payTo: PAY_TO,
+        maxTimeoutSeconds: 120,
+        extra: { name: "USD Coin", version: "2" },
+      },
+    ],
+  };
+}
 
 const openapi = {
   openapi: "3.0.3",
@@ -41,7 +45,7 @@ const openapi = {
     "/paid": {
       post: {
         summary: "Paid endpoint — returns a small JSON payload after x402 payment.",
-        "x-payment-info": offer.accepts[0],
+        "x-payment-info": buildOffer("zvn-api-fadliramadha.vercel.app").accepts[0],
         responses: {
           200: { description: "Paid response" },
           402: { description: "Payment required" },
@@ -68,7 +72,7 @@ module.exports = async function handler(req, res) {
   }
 
   const url = new URL(req.url, `https://${req.headers.host}`);
-  const path = url.pathname;
+  const path = url.pathname.replace(/\/+$/, "") || "/";
 
   if (req.method === "GET" && path === "/") {
     return sendJson(res, 200, { service: "Zvn API", paidEndpoint: "POST /paid", price: "0.005 USDC" });
@@ -76,6 +80,7 @@ module.exports = async function handler(req, res) {
   if (req.method === "GET" && path === "/openapi.json") {
     return sendJson(res, 200, openapi);
   }
+  const offer = buildOffer(req.headers.host);
   if (req.method === "GET" && path === "/.well-known/x402") {
     return sendJson(res, 200, { x402Version: 2, accepts: offer.accepts });
   }

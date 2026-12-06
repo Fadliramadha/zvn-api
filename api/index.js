@@ -2,17 +2,21 @@
 // Single catch-all: routes by req.url. No dependencies.
 // payTo = user's Bitget wallet (connected wallet on vAPI).
 // Price: 0.005 USDC per call (5000 base units, USDC 6 decimals).
-const FACILITATOR = "https://x402.org/facilitator";
+// Facilitator: PayAI (supports x402 v2 exact on Base mainnet eip155:8453).
+// NOTE: https://x402.org/facilitator is testnet-only for EVM (Base Sepolia)
+// and rejects Base mainnet payments — do not switch back.
+const FACILITATOR = "https://facilitator.payai.network";
 const PAY_TO = "0x3f573a438ee8b4fc52e9c65a4e2ddaa4dd75dc57";
 const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const NETWORK = "eip155:8453";
 const AMOUNT = "5000"; // 0.005 USDC
+const RESOURCE_URL = "https://zvn-hv5tiivdw-fadliramadha.vercel.app/paid";
 
 const offer = {
   x402Version: 2,
   error: "Payment required",
   resource: {
-    url: "/paid",
+    url: RESOURCE_URL,
     description: "Zvn paid API — a tiny paid endpoint.",
     mimeType: "application/json",
     serviceName: "Zvn API",
@@ -76,7 +80,7 @@ module.exports = async function handler(req, res) {
     return sendJson(res, 200, { x402Version: 2, accepts: offer.accepts });
   }
   if (req.method === "POST" && path === "/paid") {
-    const encoded = req.headers["payment-signature"];
+    const encoded = req.headers["payment-signature"] || req.headers["x-payment"];
     const paymentRequiredHeader = Buffer.from(JSON.stringify(offer)).toString("base64");
     if (!encoded) {
       return sendJson(res, 402, offer, { "PAYMENT-REQUIRED": paymentRequiredHeader });
@@ -87,18 +91,23 @@ module.exports = async function handler(req, res) {
     } catch {
       return sendJson(res, 400, { error: "Invalid payment" });
     }
+    if (payment.x402Version !== 2) {
+      return sendJson(res, 402, { ...offer, error: "Unsupported x402 version" }, { "PAYMENT-REQUIRED": paymentRequiredHeader });
+    }
     const body = JSON.stringify({ x402Version: 2, paymentPayload: payment, paymentRequirements: offer.accepts[0] });
     const headers = { "content-type": "application/json" };
     try {
       const verify = await fetch(`${FACILITATOR}/verify`, { method: "POST", headers, body });
-      const verified = await verify.json();
+      const verified = await verify.json().catch(() => ({}));
       if (!verify.ok || !verified.isValid) {
-        return sendJson(res, 402, { error: "Payment verification failed" });
+        const reason = verified.invalidReason || verified.error || `facilitator HTTP ${verify.status}`;
+        return sendJson(res, 402, { ...offer, error: "Payment verification failed", reason }, { "PAYMENT-REQUIRED": paymentRequiredHeader });
       }
       const settle = await fetch(`${FACILITATOR}/settle`, { method: "POST", headers, body });
-      const settlement = await settle.json();
+      const settlement = await settle.json().catch(() => ({}));
       if (!settle.ok || !settlement.success) {
-        return sendJson(res, 502, { error: "Payment settlement failed" });
+        const reason = settlement.errorReason || settlement.error || `facilitator HTTP ${settle.status}`;
+        return sendJson(res, 402, { ...offer, error: "Payment settlement failed", reason }, { "PAYMENT-REQUIRED": paymentRequiredHeader });
       }
       return sendJson(
         res,
